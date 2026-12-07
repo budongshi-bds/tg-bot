@@ -1,5 +1,5 @@
 /**
- * Telegram Bot Worker v3.80 (Upstream 1803baf + Question Bank + Workers AI Ad Check + AI Ban Auto-Mute)
+ * Telegram Bot Worker v3.81 (Upstream 1803baf + Question Bank + Workers AI Ad Check + Unblock Clears Mute)
  * 本地新增：Workers AI 广告识别（试用期前 N 条文本消息过 AI，明显广告直接封禁，疑似只通知管理员）
  * 上游 1803baf：白名单与审批改成可开关（enable_contact_review）、限流管理面板、/reset 不再清网页限流、管理员绕过审批与限流
  * 本地修改：问答改成随机题库（verif_bank，8 道题），每人抽一题、答案存在用户记录里，答错 3 次重置回 /start 重新验证
@@ -90,7 +90,7 @@ export default {
             // GET 请求处理：验证页面加载或连通性测试
             if (req.method === "GET") {
                 if (url.pathname === "/verify") return handleVerifyPage(url, env);
-                if (url.pathname === "/") return new Response("Bot v3.80 Active", { status: 200 });
+                if (url.pathname === "/") return new Response("Bot v3.81 Active", { status: 200 });
             }
             // POST 请求处理：Telegram Webhook 核心逻辑接收端
             if (req.method === "POST") {
@@ -1504,7 +1504,8 @@ async function setUserBlocked(env, uid, isBlocked) {
         u.user_info.bot_blocked = false;
         delete u.user_info.bot_blocked_ts;
     }
-    await updUser(uid, { is_blocked: isBlocked, block_count: 0, user_info: u.user_info }, env);
+    // 解封时顺带取消静音：AI 封禁会自动静音，解封应一并恢复，不用再手动点一次
+    await updUser(uid, { is_blocked: isBlocked, block_count: 0, ...(isBlocked ? {} : { is_muted: false }), user_info: u.user_info }, env);
     await refreshCardMarkup(env, uid);
 }
 
