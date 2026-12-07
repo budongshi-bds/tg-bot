@@ -1,5 +1,5 @@
 /**
- * Telegram Bot Worker v3.82 (Upstream 1803baf + Question Bank + Workers AI Ad Check + Unblock Resets AI Counter)
+ * Telegram Bot Worker v3.83 (Upstream 1803baf + Question Bank + Workers AI Ad Check + Unblock Whitelists)
  * 本地新增：Workers AI 广告识别（试用期前 N 条文本消息过 AI，明显广告直接封禁，疑似只通知管理员）
  * 上游 1803baf：白名单与审批改成可开关（enable_contact_review）、限流管理面板、/reset 不再清网页限流、管理员绕过审批与限流
  * 本地修改：问答改成随机题库（verif_bank，8 道题），每人抽一题、答案存在用户记录里，答错 3 次重置回 /start 重新验证
@@ -90,7 +90,7 @@ export default {
             // GET 请求处理：验证页面加载或连通性测试
             if (req.method === "GET") {
                 if (url.pathname === "/verify") return handleVerifyPage(url, env);
-                if (url.pathname === "/") return new Response("Bot v3.82 Active", { status: 200 });
+                if (url.pathname === "/") return new Response("Bot v3.83 Active", { status: 200 });
             }
             // POST 请求处理：Telegram Webhook 核心逻辑接收端
             if (req.method === "POST") {
@@ -714,7 +714,7 @@ async function handleAdminCommand(msg, env, cmd) {
         return api(env.BOT_TOKEN, "sendMessage", {
             chat_id: msg.chat.id,
             message_thread_id: msg.message_thread_id,
-            text: isBlocked ? "❌ 已封禁" : "✅ 已解封"
+            text: isBlocked ? "❌ 已封禁" : "✅ 已解封（已加入白名单）"
         });
     }
 
@@ -991,6 +991,8 @@ function getForwardSource(msg) {
 
 async function passesMessageFilters(msg, u, env) {
     const id = u.user_id;
+    // 白名单用户免于屏蔽词检查（主动解封会进白名单）
+    if (u.admission_state === 'allowlisted') return true;
     const text = msg.text || msg.caption || "";
     if (text) {
         const kws = await getJsonCfg('block_keywords', env);
@@ -1036,6 +1038,8 @@ async function passesMessageFilters(msg, u, env) {
 async function passesAiAdCheck(msg, u, env) {
     const text = (msg.text || msg.caption || "").trim();
     if (!text || !env.AI) return true;
+    // 白名单用户免于 AI 广告检测（主动解封会进白名单）
+    if (u.admission_state === 'allowlisted') return true;
     if ((await getCfg('ai_ad_check_enabled', env)) !== 'true') return true;
     if (await isAuthAdmin(u.user_id, env)) return true;
     const checked = Number(u.user_info?.ai_checked || 0);
@@ -1508,8 +1512,8 @@ async function setUserBlocked(env, uid, isBlocked) {
         // 解封时把 AI 检测计数清零：放回来的人重新走前 5 条检测
         delete u.user_info.ai_checked;
     }
-    // 解封时顺带取消静音：AI 封禁会自动静音，解封应一并恢复，不用再手动点一次
-    await updUser(uid, { is_blocked: isBlocked, block_count: 0, ...(isBlocked ? {} : { is_muted: false }), user_info: u.user_info }, env);
+    // 解封时顺带取消静音并加入白名单：AI 封禁会自动静音，解封应一并恢复；进白名单后屏蔽词与 AI 检测不再拦他
+    await updUser(uid, { is_blocked: isBlocked, block_count: 0, ...(isBlocked ? {} : { is_muted: false, admission_state: 'allowlisted' }), user_info: u.user_info }, env);
     await refreshCardMarkup(env, uid);
 }
 
@@ -2043,7 +2047,7 @@ async function handleCallback(cb, env) {
             await setUserBlocked(env, uid, isB);
             const fresh = await getUser(uid, env);
             await manageBlacklist(env, fresh, { id: uid, username: fresh.user_info.username, first_name: fresh.user_info.name }, isB);
-            await api(env.BOT_TOKEN, "sendMessage", { chat_id: msg.chat.id, message_thread_id: msg.message_thread_id, text: isB ? "❌ 已屏蔽" : "✅ 已解封" });
+            await api(env.BOT_TOKEN, "sendMessage", { chat_id: msg.chat.id, message_thread_id: msg.message_thread_id, text: isB ? "❌ 已屏蔽" : "✅ 已解封（已加入白名单）" });
         }
     }
 }
