@@ -1,5 +1,5 @@
 /**
- * Telegram Bot Worker v3.79 (Upstream 1803baf + Question Bank + Workers AI Ad Check + Unban Appeal)
+ * Telegram Bot Worker v3.80 (Upstream 1803baf + Question Bank + Workers AI Ad Check + AI Ban Auto-Mute)
  * 本地新增：Workers AI 广告识别（试用期前 N 条文本消息过 AI，明显广告直接封禁，疑似只通知管理员）
  * 上游 1803baf：白名单与审批改成可开关（enable_contact_review）、限流管理面板、/reset 不再清网页限流、管理员绕过审批与限流
  * 本地修改：问答改成随机题库（verif_bank，8 道题），每人抽一题、答案存在用户记录里，答错 3 次重置回 /start 重新验证
@@ -90,7 +90,7 @@ export default {
             // GET 请求处理：验证页面加载或连通性测试
             if (req.method === "GET") {
                 if (url.pathname === "/verify") return handleVerifyPage(url, env);
-                if (url.pathname === "/") return new Response("Bot v3.79 Active", { status: 200 });
+                if (url.pathname === "/") return new Response("Bot v3.80 Active", { status: 200 });
             }
             // POST 请求处理：Telegram Webhook 核心逻辑接收端
             if (req.method === "POST") {
@@ -1085,11 +1085,13 @@ async function passesAiAdCheck(msg, u, env) {
     const thread = u.topic_id ? { message_thread_id: u.topic_id } : {};
     if (conf >= threshold) {
         const row = await env.TG_BOT_DB.prepare(`
-            UPDATE users SET block_count = COALESCE(block_count, 0) + 1, is_blocked = 1
+            UPDATE users SET block_count = COALESCE(block_count, 0) + 1, is_blocked = 1, is_muted = 1
             WHERE user_id = ? AND COALESCE(is_blocked, 0) = 0
             RETURNING block_count
         `).bind(u.user_id).first();
         if (!row) return false;
+        // 同步内存里的静音状态：解封通知要按它选文案
+        u.is_muted = true;
         await manageBlacklist(env, u, msg.from, true);
         await api(env.BOT_TOKEN, "sendMessage", { chat_id: u.user_id, text: "❌ 已封禁 (发送 /start 可申请解封)" });
         await api(env.BOT_TOKEN, "sendMessage", { chat_id: env.ADMIN_GROUP_ID, ...thread,
@@ -1529,8 +1531,9 @@ async function manageBlacklist(env, u, tgUser, isBlocking) {
             try { await api(env.BOT_TOKEN, "deleteMessage", { chat_id: env.ADMIN_GROUP_ID, message_id: u.user_info.blacklist_msg_id }); } catch (e) { if(e.message && e.message.includes("thread")) await setCfg('blocked_topic_id', "", env); }
             await updUser(u.user_id, { user_info: { ...u.user_info, blacklist_msg_id: null } }, env);
         }
-        // 解封后通知对方，否则用户不知道自己已被解封
-        try { await api(env.BOT_TOKEN, "sendMessage", { chat_id: u.user_id, text: "✅ 你已被解封，可以继续发消息了。" }); } catch (e) { console.warn(`Unban notify failed for ${u.user_id}:`, e?.message || e); }
+        // 解封后通知对方，否则用户不知道自己已被解封；仍静音时不说“可以继续发消息了”，以免误导
+        const unbanText = u.is_muted ? "✅ 你已被解封，但目前仍处于静音状态，消息暂时无法送达管理员。" : "✅ 你已被解封，可以继续发消息了。";
+        try { await api(env.BOT_TOKEN, "sendMessage", { chat_id: u.user_id, text: unbanText }); } catch (e) { console.warn(`Unban notify failed for ${u.user_id}:`, e?.message || e); }
     }
 }
 
