@@ -1,5 +1,5 @@
 /**
- * Telegram Bot Worker v3.83 (Upstream 1803baf + Question Bank + Workers AI Ad Check + Unblock Whitelists)
+ * Telegram Bot Worker v3.84 (Upstream 1803baf + Question Bank + Workers AI Ad Check + Intercept Only)
  * 本地新增：Workers AI 广告识别（试用期前 N 条文本消息过 AI，明显广告直接封禁，疑似只通知管理员）
  * 上游 1803baf：白名单与审批改成可开关（enable_contact_review）、限流管理面板、/reset 不再清网页限流、管理员绕过审批与限流
  * 本地修改：问答改成随机题库（verif_bank，8 道题），每人抽一题、答案存在用户记录里，答错 3 次重置回 /start 重新验证
@@ -90,7 +90,7 @@ export default {
             // GET 请求处理：验证页面加载或连通性测试
             if (req.method === "GET") {
                 if (url.pathname === "/verify") return handleVerifyPage(url, env);
-                if (url.pathname === "/") return new Response("Bot v3.83 Active", { status: 200 });
+                if (url.pathname === "/") return new Response("Bot v3.84 Active", { status: 200 });
             }
             // POST 请求处理：Telegram Webhook 核心逻辑接收端
             if (req.method === "POST") {
@@ -1033,8 +1033,8 @@ async function passesMessageFilters(msg, u, env) {
     return true;
 }
 
-// AI 广告识别：试用期内前 N 条文本消息过 Workers AI；明显广告直接封禁，
-// 疑似只通知管理员；AI 出错或未绑定时放行（fail open），不计入次数
+// AI 广告识别：试用期内前 N 条文本消息过 Workers AI；明显广告只拦截该条消息并告知对方，
+// 不封禁、不通知管理员；置信度不足的放行也不通知；AI 出错或未绑定时放行（fail open），不计入次数
 async function passesAiAdCheck(msg, u, env) {
     const text = (msg.text || msg.caption || "").trim();
     if (!text || !env.AI) return true;
@@ -1085,25 +1085,12 @@ async function passesAiAdCheck(msg, u, env) {
     const conf = Number(verdict.confidence) || 0;
     const minRaw = Number.parseFloat(await getCfg('ai_ad_min_confidence', env));
     const threshold = Number.isFinite(minRaw) ? minRaw : 0.7;
-    const label = `${u.user_info?.name || u.user_id}${u.user_info?.username ? ` (@${u.user_info.username})` : ""}`;
-    const thread = u.topic_id ? { message_thread_id: u.topic_id } : {};
     if (conf >= threshold) {
-        const row = await env.TG_BOT_DB.prepare(`
-            UPDATE users SET block_count = COALESCE(block_count, 0) + 1, is_blocked = 1, is_muted = 1
-            WHERE user_id = ? AND COALESCE(is_blocked, 0) = 0
-            RETURNING block_count
-        `).bind(u.user_id).first();
-        if (!row) return false;
-        // 同步内存里的静音状态：解封通知要按它选文案
-        u.is_muted = true;
-        await manageBlacklist(env, u, msg.from, true);
-        await api(env.BOT_TOKEN, "sendMessage", { chat_id: u.user_id, text: "❌ 已封禁 (发送 /start 可申请解封)" });
-        await api(env.BOT_TOKEN, "sendMessage", { chat_id: env.ADMIN_GROUP_ID, ...thread,
-            text: `🤖 AI 封禁用户 ${label}（置信度 ${conf}）：\n${text.slice(0, 300)}` }).catch(e => console.warn("AI block notice failed:", e.message));
+        // 直接拦截该条消息：只告诉对方，不封禁、不通知管理员
+        await api(env.BOT_TOKEN, "sendMessage", { chat_id: u.user_id,
+            text: "⚠️ 消息未送达\n该内容疑似广告或推广信息，已被自动拦截。\n如为误判，请换一种表述重新发送，或直接联系管理员说明。" });
         return false;
     }
-    await api(env.BOT_TOKEN, "sendMessage", { chat_id: env.ADMIN_GROUP_ID, ...thread,
-        text: `⚠️ AI 疑似广告（置信度 ${conf}，未封禁）：${label}\n${text.slice(0, 300)}` }).catch(e => console.warn("AI suspect notice failed:", e.message));
     return true;
 }
 
