@@ -131,7 +131,7 @@ INSERT OR REPLACE INTO config (key, value) VALUES ('enable_contact_review', 'tru
 | `block_keywords` | 屏蔽词，JSON 数组 | `[]` | 命中即计一次违规 |
 | `block_threshold` | 命中几次封禁 | `5` | 建议设 `1` |
 | `ai_ad_check_enabled` | 开 Workers AI 广告检测 | 默认关 | 设 `true` 开启 |
-| `ai_ad_check_count` | 每人验证后查几条消息 | `5` | |
+| `ai_ad_check_count` | 每人验证后查几条消息 | `5` | 拦截到广告时计数清零，重新算 5 条 | |
 | `ai_ad_min_confidence` | AI 判定广告的置信度阈值 | `0.7` | |
 | `ai_ad_model` | 检测用的模型 | `@cf/meta/llama-3.1-8b-instruct-fp8-fast` | |
 | `authorized_admins` | 额外管理员，JSON 数组 | `[]` | 除 `ADMIN_IDS` 外的管理账号 |
